@@ -1,0 +1,109 @@
+name: Build APTAB CRAFT
+# APTAB CRAFT is a modified build of Amethyst-Android (LGPL-3.0), a PojavLauncher successor.
+# Source: https://github.com/AngelAuraMC/Amethyst-Android  (commit pinned below)
+# Every change APTAB CRAFT makes to it is in the "Apply APTAB CRAFT design" step.
+on:
+  push:
+    paths: ['.github/workflows/aptab-craft.yml']
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - name: Get launcher engine
+        uses: actions/checkout@v4
+        with:
+          repository: AngelAuraMC/Amethyst-Android
+          ref: b0c24f8b7646aeda6dba23bdbb1c71d778ef904f
+          submodules: recursive
+
+      - name: Apply APTAB CRAFT design
+        shell: python
+        run: |
+          import pathlib, re
+
+          app = pathlib.Path('app_pojavlauncher')
+          res = app / 'src/main/res'
+
+          def swap(path, old, new):
+              text = path.read_text(encoding='utf-8')
+              if old not in text:
+                  raise SystemExit(f'{path}: expected text not found: {old}')
+              path.write_text(text.replace(old, new), encoding='utf-8')
+
+          # App identity
+          gradle = app / 'build.gradle'
+          swap(gradle, 'org.angelauramc.amethyst', 'com.aptabgamer.launcher')
+          swap(gradle, '"Amethyst (Debug)"', '"APTAB CRAFT"')
+          swap(gradle, '"Amethyst"', '"APTAB CRAFT"')
+
+          # Visible name in every language. Web addresses are left alone.
+          name = re.compile(r'(?<![A-Za-z0-9_/.@-])Amethyst(?![A-Za-z0-9_/]|\.\w|-Android)')
+          for path in res.glob('values*/strings.xml'):
+              text = path.read_text(encoding='utf-8')
+              path.write_text(name.sub('APTAB CRAFT', text), encoding='utf-8')
+
+          # Charcoal and cyan theme
+          colors = res / 'values/colors.xml'
+          for old, new in [('#9649b8', '#0E7490'), ('#181818', '#121417'), ('#464646', '#333B44'),
+                           ('#242424', '#1B1F24'), ('#232323', '#1B1F24'), ('#B2B2B2', '#A7B0BA')]:
+              swap(colors, old, new)
+
+          # Original icon: a block letter A with a blue base
+          icon = '''<vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#22D3EE" android:fillType="evenOdd"
+                  android:pathData="M42,30h24v6h6v36h-12v-12h-12v12h-12v-36h6z M48,42v8h12v-8z"/>
+              <path android:fillColor="#3B82F6" android:pathData="M36,76h36v6h-36z"/>
+          </vector>
+          '''
+          (res / 'drawable/aptab_foreground.xml').write_text(icon)
+          adaptive = '''<?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/background_app"/>
+              <foreground android:drawable="@drawable/aptab_foreground"/>
+          </adaptive-icon>
+          '''.lstrip()
+          for file in ['ic_launcher.xml', 'ic_launcher_round.xml']:
+              (res / 'mipmap-anydpi-v26' / file).write_text(adaptive)
+
+          # Default instance picture
+          (res / 'drawable/ic_pojav_full.webp').unlink()
+          (res / 'drawable/ic_pojav_full.xml').write_text(icon)
+          print('APTAB CRAFT design applied')
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # If this download is unavailable the build continues; the app can download Java itself.
+      - name: Include Java 8
+        continue-on-error: true
+        uses: dawidd6/action-download-artifact@v9
+        with:
+          workflow: build.yml
+          path: app_pojavlauncher/src/main/assets/components/jre
+          workflow_conclusion: completed
+          repo: AngelAuraMC/angelauramc-openjdk-build
+          branch: buildjre8
+          name: jre8-pojav
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          validate-wrappers: false
+          gradle-version: '9.6.1'
+
+      - name: Build APK
+        run: |
+          ./scripts/languagelist_updater.sh
+          gradle :app_pojavlauncher:assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: APTAB-CRAFT-apk
+          path: app_pojavlauncher/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
